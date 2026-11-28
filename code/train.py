@@ -373,7 +373,6 @@ def run_experiment(
 
                         test_loss, y_test_prob, _ = eval_epoch(model, test_loader, criterion, device)
                         metrics = evaluate_predictions(y_test, y_test_prob)
-                        val_metrics = evaluate_predictions(y_val, y_val_prob)
 
                         # Evaluate validation metric with best model
                         _, y_val_prob, _ = eval_epoch(model, val_loader, criterion, device)
