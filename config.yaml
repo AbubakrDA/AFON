@@ -1,0 +1,66 @@
+# ==============================================================================
+# AFON Tabular Study: Experimental Configuration
+# ==============================================================================
+
+project:
+  name: "AFON"
+  title: "Adaptive Feature Modulation for Tabular Transformers"
+  scope: "tabular datasets only; other data modalities are out of scope"
+
+# Equivalence margin delta for Two One-Sided Tests (TOST)
+# The researcher / supervisor must set this pre-registered margin before running evaluate.py.
+# evaluate.py will strictly refuse to run while delta is set to "TO_SET".
+#
+# Decision rule:
+# H1: AFON > Baseline (paired t-test or Wilcoxon p < 0.05 after Holm step-down)
+# H2: External vs Internal placement produces statistically distinct outcomes
+# H3: AFON > Parameter-Matched Control (confirms gain is not merely due to capacity)
+# H4: Ablations (S, W, R, T) isolate contribution of each branch
+# Equivalence test: claim "no worse than baseline" within (-delta, +delta) at alpha=0.05
+equivalence_margin:
+  delta: "TO_SET"  # e.g., 0.015 for ROC-AUC or 0.02 for F1 score
+
+datasets:
+  - name: "synthetic_pima"
+    task: "classification"
+    target: "target"
+    n_features: 8
+  - name: "diabetes"
+    task: "classification"
+    openml_id: 37
+    target: "class"
+
+study:
+  seeds: [42, 123, 456, 789, 2024]
+  n_outer_folds: 5
+  n_inner_folds: 3
+
+models:
+  embedding_dim: 32      # D = 32 -> AFON has 5*32^2 + 7*32 = 5,344 parameters
+  transformer:
+    depth: 2
+    num_heads: 4
+    ffn_multiplier: 2
+    dropout: 0.1
+  afon:
+    dropout: 0.1
+    placements: ["external", "internal"]
+  matched_mlp:
+    # Within 1% of AFON parameter count (5,344 parameters at D = 32)
+    dropout: 0.1
+
+training:
+  batch_size: 32
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  max_epochs: 50
+  early_stopping_patience: 10
+  optimizer: "AdamW"
+
+search:
+  # Stage 2: derivative-free optimisation over a reduced AFON parameter vector z
+  method: "CMA-ES"      # "CMA-ES" or "PSO"
+  population_size: 100  # lambda = 100
+  generations: 50       # G = 50
+  budget: 5000          # lambda * G = 5,000 evaluations
+  subset_dim: 16        # reduced dimension of z
