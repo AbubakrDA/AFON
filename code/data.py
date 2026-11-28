@@ -156,17 +156,28 @@ def load_tabular_dataset(
     local_csv = Path("data") / f"{name}.csv"
     if local_csv.exists():
         df = pd.read_csv(local_csv)
-        target_col = "target" if "target" in df.columns else df.columns[-1]
+        if "class" in df.columns:
+            target_col = "class"
+            y = (df["class"].astype(str).str.lower() == "good").astype(int).to_numpy()
+        elif "Class" in df.columns:
+            target_col = "Class"
+            y = (df["Class"].astype(str).str.lower().isin(["2", "yes"])).astype(int).to_numpy()
+        elif "target" in df.columns:
+            target_col = "target"
+            y = df["target"].to_numpy()
+        else:
+            target_col = df.columns[-1]
+            y = df[target_col].to_numpy()
         X = df.drop(columns=[target_col])
-        y = df[target_col].to_numpy()
         return X, y, task
 
     # Dataset-specific loaders
     if name == "german_credit":
         from code.download_data import download_german_credit
-        df = download_german_credit(local_csv, offline=True)
-        target_col = "target" if "target" in df.columns else df.columns[-1]
-        return df.drop(columns=[target_col]), df[target_col].to_numpy(), "classification"
+        df = download_german_credit(local_csv)
+        target_col = "class" if "class" in df.columns else ("target" if "target" in df.columns else df.columns[-1])
+        y = (df[target_col].astype(str).str.lower() == "good").astype(int).to_numpy()
+        return df.drop(columns=[target_col]), y, "classification"
     elif name == "adult":
         from code.download_data import download_adult
         df = download_adult(local_csv, offline=True)

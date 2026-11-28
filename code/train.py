@@ -83,6 +83,8 @@ def build_model(
             out_dim=1,
         )
     elif model_name == "transformer_afon_external":
+        p_afon = 5 * D**2 + 7 * D
+        print(f"[AFON] Embedding D={D} | Parameter Count: {p_afon} (Formula: 5*D^2 + 7*D = 5*{D**2} + 7*{D})")
         return TabularTransformerAFON(
             n_features=n_features,
             D=D,
@@ -95,6 +97,8 @@ def build_model(
             out_dim=1,
         )
     elif model_name == "transformer_afon_internal":
+        p_afon = 5 * D**2 + 7 * D
+        print(f"[AFON] Embedding D={D} | Parameter Count: {p_afon} (Formula: 5*D^2 + 7*D = 5*{D**2} + 7*{D})")
         return TabularTransformerAFON(
             n_features=n_features,
             D=D,
@@ -221,15 +225,32 @@ def run_experiment(
     max_epochs = 3 if smoke_test else training_cfg.get("max_epochs", 50)
     patience = 2 if smoke_test else training_cfg.get("early_stopping_patience", 10)
 
+    models_cfg = config.get("models", {})
     all_model_names = [
         "transformer_baseline",
         "transformer_afon_external",
         "transformer_afon_internal",
         "matched_mlp",
-        "gbdt",
     ]
+    if "gbdt" in models_cfg:
+        all_model_names.append("gbdt")
     if selected_models:
         all_model_names = [m for m in all_model_names if m in selected_models]
+
+    try:
+        import subprocess
+        commit_hash = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    except Exception:
+        commit_hash = "unknown"
+
+    run_log_path = Path(output_dir) / "pilot_run.txt"
+    with open(run_log_path, "w", encoding="utf-8") as f:
+        f.write(f"Commit Hash: {commit_hash}\n")
+        f.write(f"Dataset: {datasets[0].get('name', 'german_credit')}\n")
+        f.write(f"Seeds: {seeds}\n")
+        f.write(f"Folds: {n_outer_folds}\n")
+        f.write(f"Models: {all_model_names}\n")
+        f.write(f"Timestamp: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
 
     results_records: List[Dict[str, Any]] = []
 

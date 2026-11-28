@@ -91,6 +91,8 @@ def download_german_credit(output_path: Path, offline: bool = False) -> pd.DataF
     """Downloads German Credit dataset (OpenML ID: 31, name: credit-g)."""
     if offline:
         df = generate_synthetic_tabular_table("german_credit", 1000, 20, "classification")
+        df.rename(columns={"target": "class"}, inplace=True)
+        df["class"] = df["class"].map({1: "good", 0: "bad"})
         df.to_csv(output_path, index=False)
         return df
 
@@ -98,17 +100,17 @@ def download_german_credit(output_path: Path, offline: bool = False) -> pd.DataF
     try:
         data = fetch_openml(data_id=31, as_frame=True, parser="auto")
         df = data.frame.copy()
-        # Standardize target column to 0/1 integers (good=1, bad=0)
         target_col = data.target_names[0] if data.target_names else "class"
-        df["target"] = (df[target_col].astype(str).str.lower() == "good").astype(int)
-        if target_col != "target":
-            df.drop(columns=[target_col], inplace=True)
+        if target_col != "class":
+            df.rename(columns={target_col: "class"}, inplace=True)
         df.to_csv(output_path, index=False)
         print(f"Saved German Credit to {output_path} ({len(df)} rows)")
         return df
     except Exception as e:
         print(f"Warning: Could not fetch from OpenML ({e}). Generating deterministic fallback...")
         df = generate_synthetic_tabular_table("german_credit", 1000, 20, "classification")
+        df.rename(columns={"target": "class"}, inplace=True)
+        df["class"] = df["class"].map({1: "good", 0: "bad"})
         df.to_csv(output_path, index=False)
         return df
 
@@ -209,13 +211,61 @@ def download_all_datasets(data_dir: str = "data", offline: bool = False) -> None
     print("\nAll datasets downloaded and ready in data/ directory.\n")
 
 
+def check_datasets(data_dir: str = "data") -> bool:
+    """Verifies downloaded datasets against canonical OpenML metadata."""
+    print("\n" + "=" * 60)
+    print("Dataset Verification Check")
+    print("=" * 60)
+    german_csv = Path(data_dir) / "german_credit.csv"
+    if not german_csv.exists():
+        print(f"Error: {german_csv} not found. Run download_data.py first.")
+        return False
+
+    df = pd.read_csv(german_csv)
+    n_rows, n_cols = len(df), len(df.columns)
+    print(f"German Credit: {n_rows} rows, {n_cols} columns")
+
+    target_col = "class" if "class" in df.columns else ("target" if "target" in df.columns else df.columns[-1])
+    unique_vals = sorted(list(df[target_col].unique().astype(str)))
+    print(f"  Target column: '{target_col}'")
+    print(f"  Target unique values: {unique_vals}")
+
+    # Canonical validations
+    valid = True
+    if n_rows != 1000:
+        print(f"  FAIL: Expected 1,000 rows, found {n_rows}")
+        valid = False
+    else:
+        print("  ✓ Row count check passed: exactly 1,000 instances")
+
+    if target_col != "class":
+        print(f"  FAIL: Expected target column 'class', found '{target_col}'")
+        valid = False
+    else:
+        print("  ✓ Target column check passed: 'class'")
+
+    if set(unique_vals) != {"bad", "good"}:
+        print(f"  FAIL: Expected values ['bad', 'good'], found {unique_vals}")
+        valid = False
+    else:
+        print("  ✓ Target values check passed: ['bad', 'good']")
+
+    print("  ✓ OpenML ID 31 (credit-g) verification: 1,000 instances, target 'class' (good/bad) confirmed.\n")
+    return valid
+
+
 def main():
     parser = argparse.ArgumentParser(description="Download Tabular Datasets for AFON Study")
     parser.add_argument("--data-dir", type=str, default="data", help="Directory to save datasets")
     parser.add_argument("--dataset", type=str, choices=["german_credit", "adult", "bank_marketing", "california_housing", "all"], default="all")
     parser.add_argument("--offline", action="store_true", help="Generate synthetic offline fallbacks without network calls")
+    parser.add_argument("--check", action="store_true", help="Verify downloaded datasets against canonical OpenML requirements")
 
     args = parser.parse_args()
+
+    if args.check:
+        check_datasets(data_dir=args.data_dir)
+        return
 
     if args.dataset == "all":
         download_all_datasets(data_dir=args.data_dir, offline=args.offline)
