@@ -214,6 +214,7 @@ def get_dataloaders(
     y_test: Optional[np.ndarray] = None,
     batch_size: int = 32,
     seed: int = 42,
+    eval_batch_size: int = 512,
 ) -> Tuple[DataLoader, DataLoader, Optional[DataLoader]]:
     """
     Wraps preprocessed tabular arrays into deterministic PyTorch DataLoaders.
@@ -228,14 +229,14 @@ def get_dataloaders(
         train_ds, batch_size=batch_size, shuffle=True, generator=g
     )
     val_loader = DataLoader(
-        val_ds, batch_size=batch_size, shuffle=False
+        val_ds, batch_size=eval_batch_size, shuffle=False
     )
 
     test_loader = None
     if X_test is not None and y_test is not None:
         test_ds = TabularDataset(X_test, y_test)
         test_loader = DataLoader(
-            test_ds, batch_size=batch_size, shuffle=False
+            test_ds, batch_size=eval_batch_size, shuffle=False
         )
 
     return train_loader, val_loader, test_loader

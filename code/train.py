@@ -288,7 +288,7 @@ def run_experiment(
 
     results_records: List[Dict[str, Any]] = []
 
-    # Prepend existing baseline rows if provided (e.g. results/pilot.csv)
+    # Prepend existing baseline rows if provided (e.g. results/pilot.csv) or resume from out_csv_path
     if prepend_csv and Path(prepend_csv).exists():
         prev_df = pd.read_csv(prepend_csv)
         # Fix any historical peak memory artifact in row 0 of previous run (e.g. 65.24 MB -> 0.11 MB)
@@ -298,6 +298,10 @@ def run_experiment(
             prev_df.loc[0, "peak_memory_mb"] = baseline_mem
         results_records = prev_df.to_dict("records")
         print(f"Pre-loaded {len(results_records)} existing records from {prepend_csv}")
+    elif out_csv_path.exists():
+        prev_df = pd.read_csv(out_csv_path)
+        results_records = prev_df.to_dict("records")
+        print(f"Resuming: loaded {len(results_records)} existing records from {out_csv_path}")
 
     for d_idx, ds_info in enumerate(datasets):
         ds_name = ds_info.get("name", "synthetic_pima")
@@ -361,6 +365,18 @@ def run_experiment(
                 )
 
                 for model_name in all_model_names:
+                    # Check if already completed in results_records
+                    already_done = any(
+                        r.get("dataset") == ds_name and
+                        r.get("config") == model_name and
+                        int(r.get("seed", -1)) == int(seed) and
+                        int(r.get("fold", -1)) == int(fold_idx)
+                        for r in results_records
+                    )
+                    if already_done:
+                        print(f"[{ds_name} | {model_name} | seed {seed} | fold {fold_idx+1}] Already completed. Skipping...")
+                        continue
+
                     set_seed(seed)
                     gc.collect()
                     tracemalloc.start()
@@ -398,12 +414,13 @@ def run_experiment(
                         best_val_loss = float("inf")
                         best_model_state = None
                         epochs_no_improve = 0
+                        min_delta = training_cfg.get("early_stopping_min_delta", 1e-3)
 
                         for epoch in range(max_epochs):
                             t_loss = train_epoch(model, train_loader, optimizer, criterion, device)
                             v_loss, _, _ = eval_epoch(model, val_loader, criterion, device, task=task)
 
-                            if v_loss < best_val_loss - 1e-4:
+                            if v_loss < best_val_loss - min_delta:
                                 best_val_loss = v_loss
                                 best_model_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
                                 epochs_no_improve = 0
@@ -423,6 +440,9 @@ def run_experiment(
                         # Evaluate validation metric with best model
                         _, y_val_prob, _ = eval_epoch(model, val_loader, criterion, device, task=task)
                         val_metrics = evaluate_predictions(y_val, y_val_prob, task=task)
+
+                        del model, optimizer, criterion
+                        gc.collect()
 
                     elapsed_time = time.perf_counter() - start_time
                     _, peak_mem_bytes = tracemalloc.get_traced_memory()
