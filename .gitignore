@@ -1,7 +1,14 @@
 # Byte-compiled / optimized / DLL files
 __pycache__/
+*.pyc
 *.py[cod]
 *$py.class
+
+# Data directory (downloaded raw and processed datasets)
+data/
+
+# Experimental and search results (generated artifacts)
+results/
 
 # Virtual environments
 .venv/
@@ -10,6 +17,3 @@ ENV/
 
 # Pytest cache
 .pytest_cache/
-
-# Experimental and search results (generated artifacts)
-results/
