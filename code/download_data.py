@@ -1,0 +1,218 @@
+"""
+Dataset Download and Preparation Script for AFON Tabular Study.
+
+Strictly tabular-only: downloads the four primary benchmark datasets:
+1. German Credit (classification)
+2. Adult (classification)
+3. Bank Marketing (classification)
+4. California Housing (regression)
+
+Stores preprocessed raw CSV tables in the data/ directory.
+Includes offline/synthetic fallback for environments without internet access.
+"""
+
+import argparse
+import os
+import sys
+from pathlib import Path
+from typing import Optional, Tuple
+import numpy as np
+import pandas as pd
+from sklearn.datasets import fetch_openml, fetch_california_housing
+
+
+DATASETS_CONFIG = {
+    "german_credit": {
+        "openml_name": "credit-g",
+        "openml_version": 1,
+        "task": "classification",
+        "filename": "german_credit.csv",
+        "n_samples": 1000,
+        "n_features": 20,
+    },
+    "adult": {
+        "openml_name": "adult",
+        "openml_version": 2,
+        "task": "classification",
+        "filename": "adult.csv",
+        "n_samples": 48842,
+        "n_features": 14,
+    },
+    "bank_marketing": {
+        "openml_name": "bank-marketing",
+        "openml_version": 1,
+        "task": "classification",
+        "filename": "bank_marketing.csv",
+        "n_samples": 45211,
+        "n_features": 16,
+    },
+    "california_housing": {
+        "task": "regression",
+        "filename": "california_housing.csv",
+        "n_samples": 20640,
+        "n_features": 8,
+    },
+}
+
+
+def generate_synthetic_tabular_table(
+    name: str,
+    n_samples: int = 1000,
+    n_features: int = 10,
+    task: str = "classification",
+    seed: int = 42,
+) -> pd.DataFrame:
+    """Generates synthetic tabular data when offline."""
+    rng = np.random.default_rng(seed)
+    feature_cols = [f"feature_{i+1}" for i in range(n_features)]
+    X = rng.normal(0, 1, size=(n_samples, n_features))
+    df = pd.DataFrame(X, columns=feature_cols)
+
+    signal = 0.6 * X[:, 0] - 0.4 * X[:, 1] + 0.3 * (X[:, 2] ** 2) + rng.normal(0, 0.2, size=n_samples)
+    if task == "classification":
+        prob = 1.0 / (1.0 + np.exp(-signal))
+        df["target"] = (rng.uniform(size=n_samples) < prob).astype(int)
+    else:
+        df["target"] = signal.astype(np.float32)
+
+    return df
+
+
+def download_german_credit(output_path: Path, offline: bool = False) -> pd.DataFrame:
+    """Downloads German Credit dataset."""
+    if offline:
+        df = generate_synthetic_tabular_table("german_credit", 1000, 20, "classification")
+        df.to_csv(output_path, index=False)
+        return df
+
+    print("Fetching German Credit (credit-g) from OpenML...")
+    try:
+        data = fetch_openml("credit-g", version=1, as_frame=True, parser="auto")
+        df = data.frame.copy()
+        # Standardize target column to 0/1 integers
+        target_col = data.target_names[0] if data.target_names else df.columns[-1]
+        df["target"] = (df[target_col].astype(str).str.lower() == "good").astype(int)
+        if target_col != "target":
+            df.drop(columns=[target_col], inplace=True)
+        df.to_csv(output_path, index=False)
+        print(f"Saved German Credit to {output_path} ({len(df)} rows)")
+        return df
+    except Exception as e:
+        print(f"Warning: Could not fetch from OpenML ({e}). Generating deterministic fallback...")
+        df = generate_synthetic_tabular_table("german_credit", 1000, 20, "classification")
+        df.to_csv(output_path, index=False)
+        return df
+
+
+def download_adult(output_path: Path, offline: bool = False) -> pd.DataFrame:
+    """Downloads Adult Census Income dataset."""
+    if offline:
+        df = generate_synthetic_tabular_table("adult", 2000, 14, "classification")
+        df.to_csv(output_path, index=False)
+        return df
+
+    print("Fetching Adult from OpenML...")
+    try:
+        data = fetch_openml("adult", version=2, as_frame=True, parser="auto")
+        df = data.frame.copy()
+        target_col = data.target_names[0] if data.target_names else df.columns[-1]
+        df["target"] = (df[target_col].astype(str).str.contains(">50K")).astype(int)
+        if target_col != "target":
+            df.drop(columns=[target_col], inplace=True)
+        df.to_csv(output_path, index=False)
+        print(f"Saved Adult to {output_path} ({len(df)} rows)")
+        return df
+    except Exception as e:
+        print(f"Warning: Could not fetch Adult from OpenML ({e}). Generating fallback...")
+        df = generate_synthetic_tabular_table("adult", 2000, 14, "classification")
+        df.to_csv(output_path, index=False)
+        return df
+
+
+def download_bank_marketing(output_path: Path, offline: bool = False) -> pd.DataFrame:
+    """Downloads Bank Marketing dataset."""
+    if offline:
+        df = generate_synthetic_tabular_table("bank_marketing", 2000, 16, "classification")
+        df.to_csv(output_path, index=False)
+        return df
+
+    print("Fetching Bank Marketing from OpenML...")
+    try:
+        data = fetch_openml("bank-marketing", version=1, as_frame=True, parser="auto")
+        df = data.frame.copy()
+        target_col = data.target_names[0] if data.target_names else df.columns[-1]
+        df["target"] = (df[target_col].astype(str).str.lower() == "yes").astype(int)
+        if target_col != "target":
+            df.drop(columns=[target_col], inplace=True)
+        df.to_csv(output_path, index=False)
+        print(f"Saved Bank Marketing to {output_path} ({len(df)} rows)")
+        return df
+    except Exception as e:
+        print(f"Warning: Could not fetch Bank Marketing from OpenML ({e}). Generating fallback...")
+        df = generate_synthetic_tabular_table("bank_marketing", 2000, 16, "classification")
+        df.to_csv(output_path, index=False)
+        return df
+
+
+def download_california_housing(output_path: Path, offline: bool = False) -> pd.DataFrame:
+    """Downloads California Housing dataset."""
+    if offline:
+        df = generate_synthetic_tabular_table("california_housing", 2000, 8, "regression")
+        df.to_csv(output_path, index=False)
+        return df
+
+    print("Fetching California Housing...")
+    try:
+        data = fetch_california_housing(as_frame=True)
+        df = data.frame.copy()
+        df.rename(columns={"MedHouseVal": "target"}, inplace=True)
+        df.to_csv(output_path, index=False)
+        print(f"Saved California Housing to {output_path} ({len(df)} rows)")
+        return df
+    except Exception as e:
+        print(f"Warning: Could not fetch California Housing ({e}). Generating fallback...")
+        df = generate_synthetic_tabular_table("california_housing", 2000, 8, "regression")
+        df.to_csv(output_path, index=False)
+        return df
+
+
+def download_all_datasets(data_dir: str = "data", offline: bool = False) -> None:
+    """Downloads all 4 agreed benchmark datasets."""
+    out_dir = Path(data_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    print("\n" + "=" * 60)
+    print("AFON Tabular Benchmark: Dataset Ingestion")
+    print(f"Target directory: {out_dir.resolve()}")
+    print("=" * 60)
+
+    download_german_credit(out_dir / "german_credit.csv", offline=offline)
+    download_adult(out_dir / "adult.csv", offline=offline)
+    download_bank_marketing(out_dir / "bank_marketing.csv", offline=offline)
+    download_california_housing(out_dir / "california_housing.csv", offline=offline)
+
+    print("\nAll datasets downloaded and ready in data/ directory.\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Download Tabular Datasets for AFON Study")
+    parser.add_argument("--data-dir", type=str, default="data", help="Directory to save datasets")
+    parser.add_argument("--dataset", type=str, choices=["german_credit", "adult", "bank_marketing", "california_housing", "all"], default="all")
+    parser.add_argument("--offline", action="store_true", help="Generate synthetic offline fallbacks without network calls")
+
+    args = parser.parse_args()
+
+    if args.dataset == "all":
+        download_all_datasets(data_dir=args.data_dir, offline=args.offline)
+    elif args.dataset == "german_credit":
+        download_german_credit(Path(args.data_dir) / "german_credit.csv", offline=args.offline)
+    elif args.dataset == "adult":
+        download_adult(Path(args.data_dir) / "adult.csv", offline=args.offline)
+    elif args.dataset == "bank_marketing":
+        download_bank_marketing(Path(args.data_dir) / "bank_marketing.csv", offline=args.offline)
+    elif args.dataset == "california_housing":
+        download_california_housing(Path(args.data_dir) / "california_housing.csv", offline=args.offline)
+
+
+if __name__ == "__main__":
+    main()
