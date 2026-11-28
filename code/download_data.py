@@ -23,31 +23,40 @@ from sklearn.datasets import fetch_openml, fetch_california_housing
 
 DATASETS_CONFIG = {
     "german_credit": {
+        "openml_id": 31,
         "openml_name": "credit-g",
         "openml_version": 1,
         "task": "classification",
+        "target": "class",
         "filename": "german_credit.csv",
         "n_samples": 1000,
         "n_features": 20,
     },
     "adult": {
+        "openml_id": 1590,
         "openml_name": "adult",
         "openml_version": 2,
         "task": "classification",
+        "target": "class",
         "filename": "adult.csv",
         "n_samples": 48842,
         "n_features": 14,
     },
     "bank_marketing": {
+        "openml_id": 1461,
         "openml_name": "bank-marketing",
         "openml_version": 1,
         "task": "classification",
+        "target": "Class",
         "filename": "bank_marketing.csv",
         "n_samples": 45211,
         "n_features": 16,
     },
     "california_housing": {
+        "openml_id": 43939,
+        "openml_name": "california_housing",
         "task": "regression",
+        "target": "median_house_value",
         "filename": "california_housing.csv",
         "n_samples": 20640,
         "n_features": 8,
@@ -79,18 +88,18 @@ def generate_synthetic_tabular_table(
 
 
 def download_german_credit(output_path: Path, offline: bool = False) -> pd.DataFrame:
-    """Downloads German Credit dataset."""
+    """Downloads German Credit dataset (OpenML ID: 31, name: credit-g)."""
     if offline:
         df = generate_synthetic_tabular_table("german_credit", 1000, 20, "classification")
         df.to_csv(output_path, index=False)
         return df
 
-    print("Fetching German Credit (credit-g) from OpenML...")
+    print("Fetching German Credit (OpenML ID: 31, credit-g)...")
     try:
-        data = fetch_openml("credit-g", version=1, as_frame=True, parser="auto")
+        data = fetch_openml(data_id=31, as_frame=True, parser="auto")
         df = data.frame.copy()
-        # Standardize target column to 0/1 integers
-        target_col = data.target_names[0] if data.target_names else df.columns[-1]
+        # Standardize target column to 0/1 integers (good=1, bad=0)
+        target_col = data.target_names[0] if data.target_names else "class"
         df["target"] = (df[target_col].astype(str).str.lower() == "good").astype(int)
         if target_col != "target":
             df.drop(columns=[target_col], inplace=True)
@@ -105,17 +114,17 @@ def download_german_credit(output_path: Path, offline: bool = False) -> pd.DataF
 
 
 def download_adult(output_path: Path, offline: bool = False) -> pd.DataFrame:
-    """Downloads Adult Census Income dataset."""
+    """Downloads Adult Census Income dataset (OpenML ID: 1590, name: adult)."""
     if offline:
         df = generate_synthetic_tabular_table("adult", 2000, 14, "classification")
         df.to_csv(output_path, index=False)
         return df
 
-    print("Fetching Adult from OpenML...")
+    print("Fetching Adult (OpenML ID: 1590, adult)...")
     try:
-        data = fetch_openml("adult", version=2, as_frame=True, parser="auto")
+        data = fetch_openml(data_id=1590, as_frame=True, parser="auto")
         df = data.frame.copy()
-        target_col = data.target_names[0] if data.target_names else df.columns[-1]
+        target_col = data.target_names[0] if data.target_names else "class"
         df["target"] = (df[target_col].astype(str).str.contains(">50K")).astype(int)
         if target_col != "target":
             df.drop(columns=[target_col], inplace=True)
@@ -130,22 +139,28 @@ def download_adult(output_path: Path, offline: bool = False) -> pd.DataFrame:
 
 
 def download_bank_marketing(output_path: Path, offline: bool = False) -> pd.DataFrame:
-    """Downloads Bank Marketing dataset."""
+    """Downloads Bank Marketing dataset (OpenML ID: 1461, name: bank-marketing)."""
     if offline:
         df = generate_synthetic_tabular_table("bank_marketing", 2000, 16, "classification")
         df.to_csv(output_path, index=False)
         return df
 
-    print("Fetching Bank Marketing from OpenML...")
+    print("Fetching Bank Marketing (OpenML ID: 1461, bank-marketing)...")
     try:
-        data = fetch_openml("bank-marketing", version=1, as_frame=True, parser="auto")
+        data = fetch_openml(data_id=1461, as_frame=True, parser="auto")
         df = data.frame.copy()
-        target_col = data.target_names[0] if data.target_names else df.columns[-1]
-        df["target"] = (df[target_col].astype(str).str.lower() == "yes").astype(int)
+        # In OpenML 1461, target attribute is 'Class' with values '1' (no) and '2' (yes)
+        target_col = data.target_names[0] if data.target_names else "Class"
+        df["target"] = (df[target_col].astype(str).str.lower().isin(["2", "yes"])).astype(int)
         if target_col != "target":
             df.drop(columns=[target_col], inplace=True)
         df.to_csv(output_path, index=False)
         print(f"Saved Bank Marketing to {output_path} ({len(df)} rows)")
+        return df
+    except Exception as e:
+        print(f"Warning: Could not fetch Bank Marketing from OpenML ({e}). Generating fallback...")
+        df = generate_synthetic_tabular_table("bank_marketing", 2000, 16, "classification")
+        df.to_csv(output_path, index=False)
         return df
     except Exception as e:
         print(f"Warning: Could not fetch Bank Marketing from OpenML ({e}). Generating fallback...")
