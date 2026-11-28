@@ -3,7 +3,7 @@
 Research code and documentation for the study of AFON, a residual gating module for tabular Transformers, and an optional derivative-free / operations research framing of its optimization.
 
 **Status**: Proposal and pilot study. No experimental results are reported yet.  
-**Scope**: Tabular datasets only; other data modalities are out of scope. The primary study focuses on tabular architecture comparisons; derivative-free search is optional and operations research framing serves as background only.
+**Scope**: Tabular data only; other data modalities are out of scope. The primary study focuses on architecture comparison first; derivative-free search is optional and disabled by default (operations research framing serves as background only); the equivalence margin delta is pre-registered and not yet set (strictly set to `"TO_SET"`).
 
 ---
 
