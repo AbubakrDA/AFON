@@ -25,6 +25,8 @@ Gradient-based training is standard (Kingma and Ba, 2015; Loshchilov and Hutter,
 
 ## 3.1 Setting
 
+Scope: tabular datasets only; other data modalities are out of scope.
+
 Let $D = \{(x_i, y_i)\}_{i=1}^{N}$ with $x_i \in \mathbb{R}^d$. The model is $f_{\theta_B, \theta_A}(x) = \text{Head}(\text{Transformer}_{\theta_B}(\text{AFON}_{\theta_A}(\text{Tokenizer}(x))))$. Generalisation is assessed on outer test folds that are not used for fitting, model selection or search.
 
 ## 3.2 AFON module

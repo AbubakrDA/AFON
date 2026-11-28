@@ -3,6 +3,7 @@
 Research code and documents for a PhD study of AFON, a residual gating module for tabular Transformers, and a derivative-free / operations research framing of its optimisation.
 
 Status: proposal and study design. No experimental results are reported yet.
+Scope: tabular datasets only; other data modalities are out of scope.
 
 ## Contents
 - `code/afon_or_demo.py`: NumPy reference for the AFON forward pass, Adam/AdamW step, the LP and knapsack examples, convex vs non-convex gradient descent, and Holm correction. Run with `python code/afon_or_demo.py` (needs numpy and scipy).

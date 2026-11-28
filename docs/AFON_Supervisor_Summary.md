@@ -2,7 +2,8 @@
 title: "AFON: summary for supervisor"
 ---
 
-**Status:** proposal and study design. No experimental results are reported yet.
+**Status:** proposal and study design. No experimental results are reported yet.  
+**Scope:** tabular datasets only; other data modalities are out of scope.
 
 # What AFON is
 
