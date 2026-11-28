@@ -21,6 +21,7 @@ project:
 # H5: Observation-quality inputs improve robustness under controlled corruption (if added)
 # Equivalence test (TOST): claim "no worse than baseline" within pre-registered (-delta, +delta) at alpha=0.05
 # Note: delta is pre-registered and must stay "TO_SET" until formally set by the supervisor.
+# Researcher decision: extend pilot to all four datasets despite the German Credit result, to test whether the result holds across datasets. Reason: one dataset is not enough to decide. Date: 2026-11-28.
 equivalence_margin:
   delta: "TO_SET"  # e.g., 0.015 for ROC-AUC or 0.02 for F1 score
 
@@ -51,6 +52,7 @@ datasets:
     openml_id: 43939
     openml_name: "california_housing"
     target: "median_house_value"
+    metric: "rmse"
     n_samples: 20640
     n_features: 8
 

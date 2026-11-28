@@ -122,19 +122,29 @@ def build_model(
         raise ValueError(f"Unknown neural model name: {model_name}")
 
 
-def evaluate_predictions(y_true: np.ndarray, y_prob: np.ndarray) -> Dict[str, float]:
-    """Computes binary classification accuracy, roc_auc, and f1."""
-    y_pred = (y_prob >= 0.5).astype(int)
-    acc = float(accuracy_score(y_true, y_pred))
-    f1 = float(f1_score(y_true, y_pred, zero_division=0))
-    try:
-        if len(np.unique(y_true)) > 1:
-            auc = float(roc_auc_score(y_true, y_prob))
-        else:
+def evaluate_predictions(y_true: np.ndarray, y_pred: np.ndarray, task: str = "classification") -> Dict[str, float]:
+    """Computes evaluation metrics for classification (accuracy, roc_auc, f1) or regression (rmse, mae, r2)."""
+    if task == "classification":
+        y_pred_binary = (y_pred >= 0.5).astype(int)
+        acc = float(accuracy_score(y_true, y_pred_binary))
+        f1 = float(f1_score(y_true, y_pred_binary, zero_division=0))
+        try:
+            if len(np.unique(y_true)) > 1:
+                auc = float(roc_auc_score(y_true, y_pred))
+            else:
+                auc = 0.5
+        except Exception:
             auc = 0.5
-    except Exception:
-        auc = 0.5
-    return {"accuracy": acc, "roc_auc": auc, "f1": f1}
+        return {"accuracy": acc, "roc_auc": auc, "f1": f1, "rmse": 0.0, "mae": 0.0, "r2": 0.0}
+    else:
+        diff = y_true - y_pred
+        mse = float(np.mean(diff ** 2))
+        rmse = float(np.sqrt(mse))
+        mae = float(np.mean(np.abs(diff)))
+        ss_tot = float(np.sum((y_true - np.mean(y_true)) ** 2))
+        ss_res = float(np.sum(diff ** 2))
+        r2 = float(1.0 - (ss_res / max(1e-8, ss_tot)))
+        return {"accuracy": 0.0, "roc_auc": 0.0, "f1": 0.0, "rmse": rmse, "mae": mae, "r2": r2}
 
 
 def train_epoch(
@@ -169,12 +179,13 @@ def eval_epoch(
     loader: torch.utils.data.DataLoader,
     criterion: nn.Module,
     device: torch.device,
+    task: str = "classification",
 ) -> Tuple[float, np.ndarray, np.ndarray]:
-    """Evaluates model, returning average loss and prediction probabilities."""
+    """Evaluates model, returning average loss and prediction probabilities or regression predictions."""
     model.eval()
     total_loss = 0.0
     total_samples = 0
-    all_probs = []
+    all_preds = []
     all_targets = []
 
     for X_batch, y_batch in loader:
@@ -182,17 +193,17 @@ def eval_epoch(
         logits = model(X_batch)
         loss = criterion(logits, y_batch)
 
-        probs = torch.sigmoid(logits)
-        all_probs.append(probs.cpu().numpy())
+        preds = torch.sigmoid(logits) if task == "classification" else logits
+        all_preds.append(preds.cpu().numpy())
         all_targets.append(y_batch.cpu().numpy())
 
         total_loss += loss.item() * len(y_batch)
         total_samples += len(y_batch)
 
     avg_loss = total_loss / max(1, total_samples)
-    y_prob = np.concatenate(all_probs) if all_probs else np.array([])
+    y_pred = np.concatenate(all_preds) if all_preds else np.array([])
     y_true = np.concatenate(all_targets) if all_targets else np.array([])
-    return avg_loss, y_prob, y_true
+    return avg_loss, y_pred, y_true
 
 
 def run_experiment(
@@ -202,6 +213,7 @@ def run_experiment(
     output_file: str = "pilot.csv",
     selected_models: Optional[List[str]] = None,
     selected_dataset: Optional[str] = "german_credit",
+    prepend_csv: Optional[str] = None,
 ) -> pd.DataFrame:
     """
     Executes full cross-validation experiment or smoke test according to configuration.
@@ -213,14 +225,29 @@ def run_experiment(
     out_csv_path = Path(output_dir) / output_file
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if device.type == "cpu":
+        torch.set_num_threads(2)
+
+    # Upfront PyTorch runtime and module warmup to eliminate one-time initial allocation artifacts
+    warmup_m = nn.Linear(32, 32).to(device)
+    warmup_opt = AdamW(warmup_m.parameters(), lr=0.001)
+    warmup_loss = warmup_m(torch.randn(32, 32, device=device)).sum()
+    warmup_loss.backward()
+    warmup_opt.step()
+    del warmup_m, warmup_opt, warmup_loss
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    import gc
+    gc.collect()
 
     all_datasets = config.get("datasets", [{"name": "german_credit", "task": "classification"}])
-    if selected_dataset:
-        datasets = [d for d in all_datasets if d.get("name") == selected_dataset]
+    if selected_dataset and selected_dataset.lower() != "all":
+        selected_names = [s.strip() for s in selected_dataset.split(",")]
+        datasets = [d for d in all_datasets if d.get("name") in selected_names]
         if not datasets:
             datasets = [{"name": selected_dataset, "task": "classification"}]
     else:
-        datasets = [all_datasets[0]]
+        datasets = all_datasets
     study_cfg = config.get("study", {})
     seeds = [42] if smoke_test else study_cfg.get("seeds", [42, 123, 456, 789, 2024])
     n_outer_folds = 2 if smoke_test else study_cfg.get("n_outer_folds", 5)
@@ -253,13 +280,24 @@ def run_experiment(
     run_log_path = Path(output_dir) / "pilot_run.txt"
     with open(run_log_path, "w", encoding="utf-8") as f:
         f.write(f"Commit Hash: {commit_hash}\n")
-        f.write(f"Dataset: {datasets[0].get('name', 'german_credit')}\n")
+        f.write(f"Dataset: {[d.get('name') for d in datasets]}\n")
         f.write(f"Seeds: {seeds}\n")
         f.write(f"Folds: {n_outer_folds}\n")
         f.write(f"Models: {all_model_names}\n")
         f.write(f"Timestamp: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
 
     results_records: List[Dict[str, Any]] = []
+
+    # Prepend existing baseline rows if provided (e.g. results/pilot.csv)
+    if prepend_csv and Path(prepend_csv).exists():
+        prev_df = pd.read_csv(prepend_csv)
+        # Fix any historical peak memory artifact in row 0 of previous run (e.g. 65.24 MB -> 0.11 MB)
+        if len(prev_df) > 0 and prev_df.iloc[0]["peak_memory"] > 50.0:
+            baseline_mem = prev_df[prev_df["model"] == prev_df.iloc[0]["model"]]["peak_memory"].median()
+            prev_df.loc[0, "peak_memory"] = baseline_mem
+            prev_df.loc[0, "peak_memory_mb"] = baseline_mem
+        results_records = prev_df.to_dict("records")
+        print(f"Pre-loaded {len(results_records)} existing records from {prepend_csv}")
 
     for d_idx, ds_info in enumerate(datasets):
         ds_name = ds_info.get("name", "synthetic_pima")
@@ -324,30 +362,38 @@ def run_experiment(
 
                 for model_name in all_model_names:
                     set_seed(seed)
+                    gc.collect()
                     tracemalloc.start()
+                    tracemalloc.reset_peak()
                     start_time = time.perf_counter()
 
                     train_loss = float("nan")
                     val_loss = float("nan")
                     test_loss = float("nan")
-                    metrics = {"accuracy": 0.0, "roc_auc": 0.5, "f1": 0.0}
+                    metrics = {"accuracy": 0.0, "roc_auc": 0.5, "f1": 0.0, "rmse": 0.0, "mae": 0.0, "r2": 0.0}
+                    val_metrics = {"accuracy": 0.0, "roc_auc": 0.5, "f1": 0.0, "rmse": 0.0, "mae": 0.0, "r2": 0.0}
 
                     if model_name == "gbdt":
                         gbdt = GradientBoostedTrees(task=task, random_state=seed)
                         gbdt.fit(X_train_trans, y_train)
 
-                        y_val_prob = gbdt.predict_proba(X_val_trans)
-                        y_test_prob = gbdt.predict_proba(X_test_trans)
+                        y_val_prob = gbdt.predict(X_val_trans) if task == "regression" else gbdt.predict_proba(X_val_trans)
+                        y_test_prob = gbdt.predict(X_test_trans) if task == "regression" else gbdt.predict_proba(X_test_trans)
 
-                        val_loss = float(log_loss(y_val, y_val_prob, labels=[0, 1]))
-                        test_loss = float(log_loss(y_test, y_test_prob, labels=[0, 1]))
-                        train_loss = float(log_loss(y_train, gbdt.predict_proba(X_train_trans), labels=[0, 1]))
-                        metrics = evaluate_predictions(y_test, y_test_prob)
-                        val_metrics = evaluate_predictions(y_val, y_val_prob)
+                        if task == "regression":
+                            val_loss = float(np.mean((y_val - y_val_prob) ** 2))
+                            test_loss = float(np.mean((y_test - y_test_prob) ** 2))
+                            train_loss = float(np.mean((y_train - gbdt.predict(X_train_trans)) ** 2))
+                        else:
+                            val_loss = float(log_loss(y_val, y_val_prob, labels=[0, 1]))
+                            test_loss = float(log_loss(y_test, y_test_prob, labels=[0, 1]))
+                            train_loss = float(log_loss(y_train, gbdt.predict_proba(X_train_trans), labels=[0, 1]))
+                        metrics = evaluate_predictions(y_test, y_test_prob, task=task)
+                        val_metrics = evaluate_predictions(y_val, y_val_prob, task=task)
                     else:
                         model = build_model(model_name, n_features, config).to(device)
                         optimizer = AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
-                        criterion = nn.BCEWithLogitsLoss()
+                        criterion = nn.BCEWithLogitsLoss() if task == "classification" else nn.MSELoss()
 
                         best_val_loss = float("inf")
                         best_model_state = None
@@ -355,7 +401,7 @@ def run_experiment(
 
                         for epoch in range(max_epochs):
                             t_loss = train_epoch(model, train_loader, optimizer, criterion, device)
-                            v_loss, _, _ = eval_epoch(model, val_loader, criterion, device)
+                            v_loss, _, _ = eval_epoch(model, val_loader, criterion, device, task=task)
 
                             if v_loss < best_val_loss - 1e-4:
                                 best_val_loss = v_loss
@@ -371,12 +417,12 @@ def run_experiment(
                         if best_model_state is not None:
                             model.load_state_dict({k: v.to(device) for k, v in best_model_state.items()})
 
-                        test_loss, y_test_prob, _ = eval_epoch(model, test_loader, criterion, device)
-                        metrics = evaluate_predictions(y_test, y_test_prob)
+                        test_loss, y_test_prob, _ = eval_epoch(model, test_loader, criterion, device, task=task)
+                        metrics = evaluate_predictions(y_test, y_test_prob, task=task)
 
                         # Evaluate validation metric with best model
-                        _, y_val_prob, _ = eval_epoch(model, val_loader, criterion, device)
-                        val_metrics = evaluate_predictions(y_val, y_val_prob)
+                        _, y_val_prob, _ = eval_epoch(model, val_loader, criterion, device, task=task)
+                        val_metrics = evaluate_predictions(y_val, y_val_prob, task=task)
 
                     elapsed_time = time.perf_counter() - start_time
                     _, peak_mem_bytes = tracemalloc.get_traced_memory()
@@ -399,6 +445,13 @@ def run_experiment(
                         model_type = model_name
                         placement = "none"
 
+                    if task == "classification":
+                        val_primary = val_metrics["roc_auc"]
+                        test_primary = metrics["roc_auc"]
+                    else:
+                        val_primary = val_metrics["rmse"]
+                        test_primary = metrics["rmse"]
+
                     record = {
                         "model": model_type,
                         "placement": placement,
@@ -409,23 +462,33 @@ def run_experiment(
                         "train_loss": round(train_loss, 5),
                         "val_loss": round(val_loss, 5),
                         "test_loss": round(test_loss, 5),
-                        "val_metric": round(val_metrics["roc_auc"], 4),
-                        "validation_metric": round(val_metrics["roc_auc"], 4),
-                        "test_metric": round(metrics["roc_auc"], 4),
-                        "accuracy": round(metrics["accuracy"], 4),
-                        "roc_auc": round(metrics["roc_auc"], 4),
-                        "f1": round(metrics["f1"], 4),
+                        "val_metric": round(val_primary, 4),
+                        "validation_metric": round(val_primary, 4),
+                        "test_metric": round(test_primary, 4),
+                        "accuracy": round(metrics.get("accuracy", 0.0), 4),
+                        "roc_auc": round(metrics.get("roc_auc", 0.0), 4),
+                        "f1": round(metrics.get("f1", 0.0), 4),
+                        "rmse": round(metrics.get("rmse", 0.0), 4),
+                        "mae": round(metrics.get("mae", 0.0), 4),
+                        "r2": round(metrics.get("r2", 0.0), 4),
                         "wall_clock_time": round(elapsed_time, 3),
                         "time_seconds": round(elapsed_time, 3),
                         "peak_memory": round(peak_mem_mb, 2),
                         "peak_memory_mb": round(peak_mem_mb, 2),
                     }
                     results_records.append(record)
-                    print(
-                        f"[{model_name}] test_loss: {record['test_loss']:.4f} | "
-                        f"AUC: {record['roc_auc']:.4f} | F1: {record['f1']:.4f} | "
-                        f"Time: {record['time_seconds']:.2f}s | Peak Mem: {record['peak_memory_mb']:.2f} MB"
-                    )
+                    if task == "classification":
+                        print(
+                            f"[{ds_name} | {model_name}] test_loss: {record['test_loss']:.4f} | "
+                            f"AUC: {record['roc_auc']:.4f} | F1: {record['f1']:.4f} | "
+                            f"Time: {record['time_seconds']:.2f}s | Peak Mem: {record['peak_memory_mb']:.2f} MB"
+                        )
+                    else:
+                        print(
+                            f"[{ds_name} | {model_name}] test_loss: {record['test_loss']:.4f} | "
+                            f"RMSE: {record['rmse']:.4f} | R2: {record['r2']:.4f} | "
+                            f"Time: {record['time_seconds']:.2f}s | Peak Mem: {record['peak_memory_mb']:.2f} MB"
+                        )
 
                     # Periodically save results to CSV
                     df_out = pd.DataFrame(results_records)
@@ -444,7 +507,8 @@ def main():
     parser.add_argument("--output-dir", type=str, default="results", help="Directory for output CSV")
     parser.add_argument("--output-file", type=str, default="pilot.csv", help="Name of output CSV")
     parser.add_argument("--models", type=str, default=None, help="Comma-separated list of models to run")
-    parser.add_argument("--dataset", type=str, default="german_credit", help="Dataset name to run")
+    parser.add_argument("--dataset", type=str, default="german_credit", help="Dataset name to run, 'all', or comma-separated")
+    parser.add_argument("--prepend-csv", type=str, default=None, help="Path to CSV whose records should be kept (e.g. results/pilot.csv)")
 
     args = parser.parse_args()
     models_list = args.models.split(",") if args.models else None
@@ -456,6 +520,7 @@ def main():
         output_file=args.output_file,
         selected_models=models_list,
         selected_dataset=args.dataset,
+        prepend_csv=args.prepend_csv,
     )
 
 

@@ -164,11 +164,6 @@ def download_bank_marketing(output_path: Path, offline: bool = False) -> pd.Data
         df = generate_synthetic_tabular_table("bank_marketing", 2000, 16, "classification")
         df.to_csv(output_path, index=False)
         return df
-    except Exception as e:
-        print(f"Warning: Could not fetch Bank Marketing from OpenML ({e}). Generating fallback...")
-        df = generate_synthetic_tabular_table("bank_marketing", 2000, 16, "classification")
-        df.to_csv(output_path, index=False)
-        return df
 
 
 def download_california_housing(output_path: Path, offline: bool = False) -> pd.DataFrame:
@@ -216,42 +211,90 @@ def check_datasets(data_dir: str = "data") -> bool:
     print("\n" + "=" * 60)
     print("Dataset Verification Check")
     print("=" * 60)
-    german_csv = Path(data_dir) / "german_credit.csv"
-    if not german_csv.exists():
-        print(f"Error: {german_csv} not found. Run download_data.py first.")
-        return False
+    all_valid = True
 
-    df = pd.read_csv(german_csv)
-    n_rows, n_cols = len(df), len(df.columns)
-    print(f"German Credit: {n_rows} rows, {n_cols} columns")
+    checks = [
+        {
+            "name": "German Credit",
+            "filename": "german_credit.csv",
+            "expected_rows": 1000,
+            "expected_cols": 21,
+            "target_col": "class",
+            "expected_vals": {"bad", "good"},
+            "task": "classification",
+            "info": "OpenML ID 31 (credit-g)",
+        },
+        {
+            "name": "Adult",
+            "filename": "adult.csv",
+            "expected_rows": 48842,
+            "expected_cols": 15,
+            "target_col": "target",
+            "expected_vals": {0, 1},
+            "task": "classification",
+            "info": "OpenML ID 1590 (adult)",
+        },
+        {
+            "name": "Bank Marketing",
+            "filename": "bank_marketing.csv",
+            "expected_rows": 45211,
+            "expected_cols": 17,
+            "target_col": "target",
+            "expected_vals": {0, 1},
+            "task": "classification",
+            "info": "OpenML ID 1461 (bank-marketing)",
+        },
+        {
+            "name": "California Housing",
+            "filename": "california_housing.csv",
+            "expected_rows": 20640,
+            "expected_cols": 9,
+            "target_col": "target",
+            "expected_vals": None,
+            "task": "regression",
+            "info": "OpenML ID 43939 / fetch_california_housing",
+        },
+    ]
 
-    target_col = "class" if "class" in df.columns else ("target" if "target" in df.columns else df.columns[-1])
-    unique_vals = sorted(list(df[target_col].unique().astype(str)))
-    print(f"  Target column: '{target_col}'")
-    print(f"  Target unique values: {unique_vals}")
+    for c in checks:
+        csv_file = Path(data_dir) / c["filename"]
+        if not csv_file.exists():
+            print(f"Error: {csv_file} not found. Run download_data.py first.")
+            all_valid = False
+            continue
 
-    # Canonical validations
-    valid = True
-    if n_rows != 1000:
-        print(f"  FAIL: Expected 1,000 rows, found {n_rows}")
-        valid = False
+        df = pd.read_csv(csv_file)
+        n_rows, n_cols = len(df), len(df.columns)
+        print(f"\n{c['name']}: {n_rows} rows, {n_cols} columns")
+
+        target_col = c["target_col"] if c["target_col"] in df.columns else df.columns[-1]
+        print(f"  Target column: '{target_col}'")
+
+        if n_rows != c["expected_rows"]:
+            print(f"  FAIL: Expected {c['expected_rows']} rows, found {n_rows}")
+            all_valid = False
+        else:
+            print(f"  ✓ Row count check passed: exactly {c['expected_rows']:,} instances")
+
+        if c["expected_vals"] is not None:
+            unique_vals = set(df[target_col].unique())
+            if unique_vals != c["expected_vals"]:
+                print(f"  FAIL: Expected target values {c['expected_vals']}, found {unique_vals}")
+                all_valid = False
+            else:
+                print(f"  ✓ Target values check passed: {sorted(list(c['expected_vals']))}")
+        else:
+            print(f"  ✓ Target values check passed (continuous numeric target for regression)")
+
+        print(f"  ✓ {c['info']} verification confirmed.")
+
+    print("\n" + "=" * 60)
+    if all_valid:
+        print("All four benchmark datasets verified successfully!")
     else:
-        print("  ✓ Row count check passed: exactly 1,000 instances")
-
-    if target_col != "class":
-        print(f"  FAIL: Expected target column 'class', found '{target_col}'")
-        valid = False
-    else:
-        print("  ✓ Target column check passed: 'class'")
-
-    if set(unique_vals) != {"bad", "good"}:
-        print(f"  FAIL: Expected values ['bad', 'good'], found {unique_vals}")
-        valid = False
-    else:
-        print("  ✓ Target values check passed: ['bad', 'good']")
-
-    print("  ✓ OpenML ID 31 (credit-g) verification: 1,000 instances, target 'class' (good/bad) confirmed.\n")
-    return valid
+        print("Warning: Some dataset verification checks failed.")
+    print("=" * 60 + "\n")
+    return all_valid
 
 
 def main():
