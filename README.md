@@ -1,13 +1,13 @@
-# AFON: Adaptive Feature Modulation
+# AFON: Adaptive Feature Modulation for Tabular Transformers
 
-Research code and documents for a PhD study of AFON, a residual gating module for tabular Transformers, and a derivative-free / operations research framing of its optimisation.
+Research code and documentation for the study of AFON, a residual gating module for tabular Transformers, and an optional derivative-free / operations research framing of its optimization.
 
-Status: proposal and study design. No experimental results are reported yet.  
-Scope: tabular datasets only; other data modalities are out of scope.
+**Status**: Proposal and pilot study. No experimental results are reported yet.  
+**Scope**: Tabular datasets only; other data modalities are out of scope. The primary study focuses on tabular architecture comparisons; derivative-free search is optional and operations research framing serves as background only.
 
 ---
 
-## Overview
+## Architecture Overview
 
 AFON (Adaptive Feature Modulation) applies multiplicative gating and transformation branches to tabular token representations:
 
@@ -26,97 +26,100 @@ At canonical embedding dimension $D = 32$, $P_{\text{AFON}} = 5(1024) + 7(32) = 
 
 ```
 AFON/
-├── README.md                      # Scope, status, architecture, and usage guide
-├── config.yaml                    # Datasets, seeds, folds, hyperparameters, equivalence margin delta = TO_SET
+├── README.md                      # Study scope, status, architecture, and pilot execution guide
+├── config.yaml                    # Datasets, 3 pilot seeds, folds, hyperparameters, delta = TO_SET, decision rules
 ├── requirements.txt               # Pinned dependencies (numpy, scipy, torch, pandas, scikit-learn, pyyaml, pytest)
-├── .gitignore                     # Ignores results/, __pycache__/, .pytest_cache/, virtual environments
+├── .gitignore                     # Ignores data/, results/, __pycache__/, *.pyc, .venv/
 ├── code/
-│   ├── afon_or_demo.py            # NumPy reference forward pass, Adam/AdamW, LP/knapsack examples, Holm correction
-│   ├── afon.py                    # PyTorch AFON module (external and internal placement; dropout support)
+│   ├── afon_or_demo.py            # NumPy reference implementation for forward pass and OR examples
+│   ├── afon.py                    # PyTorch AFON module (external and internal placements; dropout argument)
 │   ├── baselines.py               # Plain tabular Transformer, parameter-matched residual MLP (<1% diff), GBDT
-│   ├── data.py                    # Tabular loaders, single leak-free preprocessor for numerical & categorical features
-│   ├── train.py                   # Nested cross-validation with AdamW, deterministic seeds, runtime & memory tracking
-│   ├── search.py                  # Stage 2 derivative-free search (CMA-ES/PSO) over subset z under evaluation budget
-│   └── evaluate.py                # Corrected resampled t-test, Wilcoxon, Holm, TOST (refuses to run if delta="TO_SET")
+│   ├── data.py                    # Tabular loaders, single leak-free preprocessor for numerical and categorical features
+│   ├── download_data.py           # Ingestion script for the four benchmark tabular datasets
+│   ├── train.py                   # Nested cross-validation with AdamW, deterministic seeds, runtime and memory tracking
+│   ├── search.py                  # Optional Stage 2 derivative-free search (CMA-ES/PSO, disabled by default)
+│   └── evaluate.py                # Corrected resampled t-test, Wilcoxon, Holm, TOST (refuses to run while delta="TO_SET")
 ├── tests/
 │   ├── test_param_count.py        # Asserts 5D^2 + 7D formula and 1% parameter-matching for control block
 │   ├── test_shapes.py             # Asserts shape preservation across representations and models
 │   ├── test_residual_identity.py  # Asserts zero modulation strictly outputs LayerNorm(H)
 │   └── test_numpy_torch_match.py  # Asserts NumPy and PyTorch implementations produce identical outputs (<=1e-5)
-├── docs/                          # Academic paper draft, chapter text, and statistical analysis plan
-└── results/                       # Git-ignored experimental results and logs
+├── docs/                          # Academic paper draft, thesis chapter text, and statistical analysis plan
+└── archive/                       # Archived legacy components prior to tabular architecture scope lock
 ```
 
 ---
 
-## Installation & Setup
+## Data
 
-Ensure Python 3.10+ is available. Install pinned dependencies:
+The benchmark evaluates four standard tabular datasets:
+1. **German Credit** (`credit-g` on OpenML): 1,000 samples, 20 features, binary classification.
+2. **Adult** (`adult` on OpenML): 48,842 samples, 14 features, binary classification.
+3. **Bank Marketing** (`bank-marketing` on OpenML): 45,211 samples, 16 features, binary classification.
+4. **California Housing** (`california_housing`): 20,640 samples, 8 features, continuous regression.
+
+To download all datasets into the git-ignored `data/` directory:
+
+```powershell
+python code/download_data.py
+```
+
+For quick local testing without network calls, an offline fallback is provided:
+
+```powershell
+python code/download_data.py --offline
+```
+
+---
+
+## How to Run the Pilot
+
+### 1. Installation
+
+Ensure Python 3.10+ is available:
 
 ```powershell
 pip install -r requirements.txt
 ```
 
----
-
-## How to Run
-
-### 1. Run the Test Suite
+### 2. Run the Verification Test Suite
 
 Always execute tests using the Python module runner:
 
 ```powershell
-python -m pytest tests/test_param_count.py tests/test_shapes.py tests/test_residual_identity.py tests/test_numpy_torch_match.py -v
+python -m pytest tests/ -v
 ```
 
-### 2. Run Cross-Validation Training
+### 3. Run Pilot Cross-Validation Training
 
-To run a fast smoke test (1 seed, 1 fold, 3 epochs):
-
-```powershell
-python code/train.py --smoke-test
-```
-
-To run the full nested cross-validation across all datasets, seeds, and folds:
+The pilot runs on the first dataset (German Credit) across 3 seeds (`42, 123, 456`) and 5 outer folds with AdamW:
 
 ```powershell
 python code/train.py
 ```
 
-Results are saved to `results/cv_results.csv`, tracking:
-- `config` (model name: `transformer_baseline`, `transformer_afon_external`, `transformer_afon_internal`, `matched_mlp`, `gbdt`)
-- `seed`, `fold`
-- `train_loss`, `val_loss`, `test_loss`
-- `accuracy`, `roc_auc`, `f1`
-- `time_seconds`, `peak_memory_mb`
+To run an ultra-fast smoke check (1 fold, 3 epochs):
 
-### 3. Run Stage 2 Derivative-Free Optimization
-
-Freezes the trained backbone and searches over a reduced representation $z \in \mathbb{R}^{16}$ under a fixed evaluation budget ($N_{\text{eval}} \le 5{,}000$):
-
-Smoke search (quick verification):
 ```powershell
-python code/search.py --smoke-test
+python code/train.py --smoke-test
 ```
 
-Full search with CMA-ES or PSO:
+Outputs are recorded in `results/cv_results.csv`.
+
+### 4. Optional Stage 2 Search
+
+Derivative-free search (CMA-ES or PSO) is optional, disabled by default in `config.yaml`, and not part of the main architecture comparison. To run with explicit enablement:
+
 ```powershell
-python code/search.py --method CMA-ES
-python code/search.py --method PSO
+python code/search.py --enabled --method CMA-ES
 ```
 
-### 4. Run Statistical Evaluation & Hypothesis Testing
+### 5. Statistical Hypothesis Testing & Equivalence
 
-Pre-condition: In `config.yaml`, the equivalence margin `equivalence_margin.delta` defaults to `"TO_SET"`. As specified by the protocol, `code/evaluate.py` strictly refuses to run while `delta` is `"TO_SET"`.
+Pre-condition: In `config.yaml`, `equivalence_margin.delta` defaults to `"TO_SET"`. `code/evaluate.py` strictly refuses to run while delta is `"TO_SET"`.
 
-Once set to a numeric value (e.g. `delta: 0.015`):
+Once the supervisor or researcher pre-registers a numeric delta (e.g., `0.015`):
 
 ```powershell
 python code/evaluate.py --results results/cv_results.csv
 ```
-
-Performs:
-- Nadeau & Bengio (2003) corrected resampled t-test
-- Wilcoxon signed-rank test
-- Holm step-down correction for multiple testing
-- Two One-Sided Tests (TOST) for equivalence within $(-\delta, +\delta)$

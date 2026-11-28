@@ -12,6 +12,8 @@ project:
 # evaluate.py will strictly refuse to run while delta is set to "TO_SET".
 #
 # Decision rule:
+# Pilot first: one dataset (German Credit), three seeds (42, 123, 456).
+# Main study:
 # H1: AFON > Baseline (paired t-test or Wilcoxon p < 0.05 after Holm step-down)
 # H2: External vs Internal placement produces statistically distinct outcomes
 # H3: AFON > Parameter-Matched Control (confirms gain is not merely due to capacity)
@@ -21,19 +23,28 @@ equivalence_margin:
   delta: "TO_SET"  # e.g., 0.015 for ROC-AUC or 0.02 for F1 score
 
 datasets:
-  - name: "synthetic_pima"
+  - name: "german_credit"
     task: "classification"
     target: "target"
-    n_features: 8
-  - name: "diabetes"
+    openml_name: "credit-g"
+  - name: "adult"
     task: "classification"
-    openml_id: 37
-    target: "class"
+    target: "target"
+    openml_name: "adult"
+  - name: "bank_marketing"
+    task: "classification"
+    target: "target"
+    openml_name: "bank-marketing"
+  - name: "california_housing"
+    task: "regression"
+    target: "target"
 
 study:
-  seeds: [42, 123, 456, 789, 2024]
+  # Pilot first: one dataset, three seeds
+  seeds: [42, 123, 456]
   n_outer_folds: 5
   n_inner_folds: 3
+  alpha: 0.05
 
 models:
   embedding_dim: 32      # D = 32 -> AFON has 5*32^2 + 7*32 = 5,344 parameters
@@ -58,7 +69,8 @@ training:
   optimizer: "AdamW"
 
 search:
-  # Stage 2: derivative-free optimisation over a reduced AFON parameter vector z
+  # Optional Stage 2 derivative-free search (disabled by default in main study)
+  enabled: false
   method: "CMA-ES"      # "CMA-ES" or "PSO"
   population_size: 100  # lambda = 100
   generations: 50       # G = 50

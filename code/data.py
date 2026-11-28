@@ -135,14 +135,15 @@ def generate_synthetic_tabular_data(
 
 
 def load_tabular_dataset(
-    name: str = "synthetic_pima",
+    name: str = "german_credit",
     csv_path: Optional[Union[str, Path]] = None,
     seed: int = 42,
     task: str = "classification",
 ) -> Tuple[pd.DataFrame, np.ndarray, str]:
     """
     Loads tabular dataset by name or local CSV path.
-    Supported: 'synthetic_pima', 'breast_cancer', 'diabetes', or local file path.
+    Supported: 'german_credit', 'adult', 'bank_marketing', 'california_housing',
+    or local file path.
     """
     if csv_path is not None and Path(csv_path).exists():
         df = pd.read_csv(csv_path)
@@ -151,21 +152,36 @@ def load_tabular_dataset(
         y = df[target_col].to_numpy()
         return X, y, task
 
-    if name in ("synthetic_pima", "synthetic"):
-        X, y = generate_synthetic_tabular_data(n_samples=500, n_features=8, seed=seed, task=task)
+    # Check local data/ directory
+    local_csv = Path("data") / f"{name}.csv"
+    if local_csv.exists():
+        df = pd.read_csv(local_csv)
+        target_col = "target" if "target" in df.columns else df.columns[-1]
+        X = df.drop(columns=[target_col])
+        y = df[target_col].to_numpy()
         return X, y, task
-    elif name == "breast_cancer":
-        data = load_breast_cancer(as_frame=True)
-        return data.data, data.target.to_numpy(), "classification"
-    elif name == "diabetes":
-        data = load_diabetes(as_frame=True)
-        # Binarize median for classification or keep continuous for regression
-        if task == "classification":
-            med = np.median(data.target)
-            y = (data.target > med).astype(int).to_numpy()
-        else:
-            y = data.target.to_numpy()
-        return data.data, y, task
+
+    # Dataset-specific loaders
+    if name == "german_credit":
+        from code.download_data import download_german_credit
+        df = download_german_credit(local_csv, offline=True)
+        target_col = "target" if "target" in df.columns else df.columns[-1]
+        return df.drop(columns=[target_col]), df[target_col].to_numpy(), "classification"
+    elif name == "adult":
+        from code.download_data import download_adult
+        df = download_adult(local_csv, offline=True)
+        target_col = "target" if "target" in df.columns else df.columns[-1]
+        return df.drop(columns=[target_col]), df[target_col].to_numpy(), "classification"
+    elif name == "bank_marketing":
+        from code.download_data import download_bank_marketing
+        df = download_bank_marketing(local_csv, offline=True)
+        target_col = "target" if "target" in df.columns else df.columns[-1]
+        return df.drop(columns=[target_col]), df[target_col].to_numpy(), "classification"
+    elif name == "california_housing":
+        from code.download_data import download_california_housing
+        df = download_california_housing(local_csv, offline=True)
+        target_col = "target" if "target" in df.columns else df.columns[-1]
+        return df.drop(columns=[target_col]), df[target_col].to_numpy(), "regression"
     else:
         # Fallback to deterministic synthetic dataset
         X, y = generate_synthetic_tabular_data(n_samples=500, n_features=8, seed=seed, task=task)

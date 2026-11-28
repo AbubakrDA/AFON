@@ -209,7 +209,7 @@ def run_experiment(
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    datasets = config.get("datasets", [{"name": "synthetic_pima", "task": "classification"}])
+    datasets = config.get("datasets", [{"name": "german_credit", "task": "classification"}])
     study_cfg = config.get("study", {})
     seeds = [42] if smoke_test else study_cfg.get("seeds", [42, 123, 456, 789, 2024])
     n_outer_folds = 2 if smoke_test else study_cfg.get("n_outer_folds", 5)

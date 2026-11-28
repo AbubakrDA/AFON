@@ -292,6 +292,7 @@ def main():
     parser = argparse.ArgumentParser(description="AFON Stage 2 Derivative-Free Optimization Runner")
     parser.add_argument("--config", type=str, default="config.yaml", help="Path to config.yaml")
     parser.add_argument("--method", type=str, choices=["CMA-ES", "PSO"], default=None, help="Search method")
+    parser.add_argument("--enabled", action="store_true", help="Explicitly enable derivative-free search")
     parser.add_argument("--smoke-test", action="store_true", help="Run quick smoke search with smaller budget")
     parser.add_argument("--output-dir", type=str, default="results", help="Directory for output results")
     parser.add_argument("--output-file", type=str, default="search_results.csv", help="Output CSV filename")
@@ -302,6 +303,12 @@ def main():
         config = yaml.safe_load(f)
 
     search_cfg = config.get("search", {})
+    is_enabled = args.enabled or search_cfg.get("enabled", False)
+    if not is_enabled and not args.smoke_test:
+        print("Derivative-free search is optional and disabled by default in config.yaml.")
+        print("It is not part of the main study. To run, set 'search.enabled: true' in config.yaml or pass '--enabled'.")
+        return
+
     method = args.method or search_cfg.get("method", "CMA-ES")
     subset_dim = search_cfg.get("subset_dim", 16)
     pop_size = 10 if args.smoke_test else search_cfg.get("population_size", 100)
@@ -314,7 +321,7 @@ def main():
     print(f"Initializing Stage 2 Optimization: Method={method}, Subset Dim={subset_dim}, Budget={budget}")
 
     # Load dataset and prepare validation loader
-    X_df, y_all, task = load_tabular_dataset(name="synthetic_pima", task="classification")
+    X_df, y_all, task = load_tabular_dataset(name="german_credit", task="classification")
     preprocessor = TabularDataPreprocessor()
     X_trans = preprocessor.fit_transform(X_df)
     n_samples, n_features = X_trans.shape
