@@ -56,12 +56,18 @@ class TabularDataPreprocessor:
     def fit(self, df_train: pd.DataFrame) -> "TabularDataPreprocessor":
         """Fits imputation and scaling parameters strictly on training split."""
         self.feature_names = list(df_train.columns)
+        if not self.categorical_columns:
+            # Automatically detect categorical columns
+            self.categorical_columns = [
+                c for c in self.feature_names
+                if df_train[c].dtype == object or isinstance(df_train[c].dtype, pd.CategoricalDtype)
+            ]
         self.numerical_columns = [
             c for c in self.feature_names if c not in self.categorical_columns
         ]
 
         if self.numerical_columns:
-            num_data = df_train[self.numerical_columns].to_numpy()
+            num_data = df_train[self.numerical_columns].apply(pd.to_numeric, errors="coerce").to_numpy()
             num_imp = self.num_imputer.fit_transform(num_data)
             self.num_scaler.fit(num_imp)
 
@@ -80,7 +86,7 @@ class TabularDataPreprocessor:
 
         transformed_parts = []
         if self.numerical_columns:
-            num_data = df[self.numerical_columns].to_numpy()
+            num_data = df[self.numerical_columns].apply(pd.to_numeric, errors="coerce").to_numpy()
             num_imp = self.num_imputer.transform(num_data)
             num_scaled = self.num_scaler.transform(num_imp)
             transformed_parts.append(num_scaled)

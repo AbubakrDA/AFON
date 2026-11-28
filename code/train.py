@@ -199,8 +199,9 @@ def run_experiment(
     config_path: str = "config.yaml",
     smoke_test: bool = False,
     output_dir: str = "results",
-    output_file: str = "cv_results.csv",
+    output_file: str = "pilot.csv",
     selected_models: Optional[List[str]] = None,
+    selected_dataset: Optional[str] = "german_credit",
 ) -> pd.DataFrame:
     """
     Executes full cross-validation experiment or smoke test according to configuration.
@@ -213,7 +214,13 @@ def run_experiment(
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    datasets = config.get("datasets", [{"name": "german_credit", "task": "classification"}])
+    all_datasets = config.get("datasets", [{"name": "german_credit", "task": "classification"}])
+    if selected_dataset:
+        datasets = [d for d in all_datasets if d.get("name") == selected_dataset]
+        if not datasets:
+            datasets = [{"name": selected_dataset, "task": "classification"}]
+    else:
+        datasets = [all_datasets[0]]
     study_cfg = config.get("study", {})
     seeds = [42] if smoke_test else study_cfg.get("seeds", [42, 123, 456, 789, 2024])
     n_outer_folds = 2 if smoke_test else study_cfg.get("n_outer_folds", 5)
@@ -336,6 +343,7 @@ def run_experiment(
                         test_loss = float(log_loss(y_test, y_test_prob, labels=[0, 1]))
                         train_loss = float(log_loss(y_train, gbdt.predict_proba(X_train_trans), labels=[0, 1]))
                         metrics = evaluate_predictions(y_test, y_test_prob)
+                        val_metrics = evaluate_predictions(y_val, y_val_prob)
                     else:
                         model = build_model(model_name, n_features, config).to(device)
                         optimizer = AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
@@ -365,13 +373,36 @@ def run_experiment(
 
                         test_loss, y_test_prob, _ = eval_epoch(model, test_loader, criterion, device)
                         metrics = evaluate_predictions(y_test, y_test_prob)
+                        val_metrics = evaluate_predictions(y_val, y_val_prob)
+
+                        # Evaluate validation metric with best model
+                        _, y_val_prob, _ = eval_epoch(model, val_loader, criterion, device)
+                        val_metrics = evaluate_predictions(y_val, y_val_prob)
 
                     elapsed_time = time.perf_counter() - start_time
                     _, peak_mem_bytes = tracemalloc.get_traced_memory()
                     tracemalloc.stop()
                     peak_mem_mb = peak_mem_bytes / (1024.0 * 1024.0)
 
+                    if "afon" in model_name:
+                        model_type = "transformer_afon"
+                        placement = "external" if "external" in model_name else "internal"
+                    elif "baseline" in model_name:
+                        model_type = "transformer_baseline"
+                        placement = "none"
+                    elif "matched_mlp" in model_name:
+                        model_type = "matched_mlp"
+                        placement = "none"
+                    elif "gbdt" in model_name:
+                        model_type = "gbdt"
+                        placement = "none"
+                    else:
+                        model_type = model_name
+                        placement = "none"
+
                     record = {
+                        "model": model_type,
+                        "placement": placement,
                         "config": model_name,
                         "dataset": ds_name,
                         "seed": seed,
@@ -379,10 +410,15 @@ def run_experiment(
                         "train_loss": round(train_loss, 5),
                         "val_loss": round(val_loss, 5),
                         "test_loss": round(test_loss, 5),
+                        "val_metric": round(val_metrics["roc_auc"], 4),
+                        "validation_metric": round(val_metrics["roc_auc"], 4),
+                        "test_metric": round(metrics["roc_auc"], 4),
                         "accuracy": round(metrics["accuracy"], 4),
                         "roc_auc": round(metrics["roc_auc"], 4),
                         "f1": round(metrics["f1"], 4),
+                        "wall_clock_time": round(elapsed_time, 3),
                         "time_seconds": round(elapsed_time, 3),
+                        "peak_memory": round(peak_mem_mb, 2),
                         "peak_memory_mb": round(peak_mem_mb, 2),
                     }
                     results_records.append(record)
@@ -407,8 +443,9 @@ def main():
     parser.add_argument("--config", type=str, default="config.yaml", help="Path to config.yaml")
     parser.add_argument("--smoke-test", action="store_true", help="Run quick 1-fold 3-epoch smoke test")
     parser.add_argument("--output-dir", type=str, default="results", help="Directory for output CSV")
-    parser.add_argument("--output-file", type=str, default="cv_results.csv", help="Name of output CSV")
+    parser.add_argument("--output-file", type=str, default="pilot.csv", help="Name of output CSV")
     parser.add_argument("--models", type=str, default=None, help="Comma-separated list of models to run")
+    parser.add_argument("--dataset", type=str, default="german_credit", help="Dataset name to run")
 
     args = parser.parse_args()
     models_list = args.models.split(",") if args.models else None
@@ -419,6 +456,7 @@ def main():
         output_dir=args.output_dir,
         output_file=args.output_file,
         selected_models=models_list,
+        selected_dataset=args.dataset,
     )
 
 
