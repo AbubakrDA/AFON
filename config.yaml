@@ -76,6 +76,13 @@ models:
   matched_mlp:
     # Within 1% of AFON parameter count (5,344 parameters at D = 32)
     dropout: 0.1
+  flann_control:
+    # Fixed nonlinear basis control (no learned gates, no sigmoid)
+    basis: ["x", "x^2", "x^3", "sin(pi*x)", "cos(pi*x)"]
+    basis_size: 5
+    expanded_width_formula: "5*D + 4"  # 164 at D = 32 -> 5,344 parameters (exact match to AFON)
+    dropout: 0.1
+    placements: ["external", "internal"]
 
 training:
   batch_size: 32

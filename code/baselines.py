@@ -9,7 +9,7 @@ Strictly tabular-only: no image, vision, audio, or multimodal components.
 """
 
 import math
-from typing import Optional, Tuple, Dict, Any
+from typing import Optional, Tuple, Dict, Any, List
 import numpy as np
 import torch
 import torch.nn as nn
@@ -17,6 +17,7 @@ import torch.nn.functional as F
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 
 from code.afon import AFON
+from code.flann_control import FLANNControl
 
 
 class TabularFeatureTokenizer(nn.Module):
@@ -340,3 +341,159 @@ class GradientBoostedTrees:
         if self.task == "classification":
             return self.model.predict_proba(X)[:, 1]
         return self.model.predict(X)
+
+
+class InternalFLANNBlock(nn.Module):
+    """
+    Transformer block with internal FLANNControl inserted between Self-Attention and FFN.
+    H_att = H + MHA(LN(H))
+    H_mod = FLANNControl(H_att)
+    H_next = H_mod + FFN(LN(H_mod))
+    """
+
+    def __init__(
+        self,
+        D: int,
+        num_heads: int = 4,
+        ffn_multiplier: int = 2,
+        dropout: float = 0.1,
+        flann_dropout: float = 0.1,
+        basis: Optional[List[str]] = None,
+    ):
+        super().__init__()
+        self.ln1 = nn.LayerNorm(D, eps=1e-5)
+        self.mha = nn.MultiheadAttention(D, num_heads, dropout=dropout, batch_first=True)
+        self.flann = FLANNControl(D=D, dropout=flann_dropout, placement="internal", basis=basis)
+        self.ln2 = nn.LayerNorm(D, eps=1e-5)
+        ffn_dim = D * ffn_multiplier
+        self.ffn = nn.Sequential(
+            nn.Linear(D, ffn_dim),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(ffn_dim, D),
+            nn.Dropout(dropout),
+        )
+
+    def forward(self, H: torch.Tensor) -> torch.Tensor:
+        H_norm = self.ln1(H)
+        att_out, _ = self.mha(H_norm, H_norm, H_norm)
+        H_att = H + att_out
+
+        H_mod = self.flann(H_att)
+        H_next = H_mod + self.ffn(self.ln2(H_mod))
+        return H_next
+
+
+class TabularTransformerFLANN(nn.Module):
+    """
+    Tabular Transformer integrated with FLANNControl (fixed nonlinear basis, no learned gates).
+    Supports Scenario A (external: before attention) and Scenario B (internal: inside blocks).
+    """
+
+    def __init__(
+        self,
+        n_features: int,
+        D: int = 32,
+        depth: int = 2,
+        num_heads: int = 4,
+        ffn_multiplier: int = 2,
+        dropout: float = 0.1,
+        flann_dropout: float = 0.1,
+        placement: str = "external",
+        basis: Optional[List[str]] = None,
+        out_dim: int = 1,
+    ):
+        super().__init__()
+        if placement not in ("external", "internal"):
+            raise ValueError(f"placement must be 'external' or 'internal', got '{placement}'")
+
+        self.placement = placement
+        self.tokenizer = TabularFeatureTokenizer(n_features, D)
+
+        if placement == "external":
+            self.external_flann = FLANNControl(
+                D=D, dropout=flann_dropout, placement="external", basis=basis
+            )
+            self.blocks = nn.ModuleList([
+                TransformerBlock(D=D, num_heads=num_heads, ffn_multiplier=ffn_multiplier, dropout=dropout)
+                for _ in range(depth)
+            ])
+        else:
+            self.external_flann = None
+            self.blocks = nn.ModuleList([
+                InternalFLANNBlock(
+                    D=D,
+                    num_heads=num_heads,
+                    ffn_multiplier=ffn_multiplier,
+                    dropout=dropout,
+                    flann_dropout=flann_dropout,
+                    basis=basis,
+                )
+                for _ in range(depth)
+            ])
+
+        self.final_ln = nn.LayerNorm(D, eps=1e-5)
+        self.head = nn.Linear(D, out_dim)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        H = self.tokenizer(x)
+        if self.placement == "external":
+            H = self.external_flann(H)
+        for block in self.blocks:
+            H = block(H)
+
+        H = self.final_ln(H)
+        pooled = H.mean(dim=1)
+        return self.head(pooled).squeeze(-1)
+
+
+def flann_control_external(
+    n_features: int,
+    D: int = 32,
+    depth: int = 2,
+    num_heads: int = 4,
+    ffn_multiplier: int = 2,
+    dropout: float = 0.1,
+    flann_dropout: float = 0.1,
+    basis: Optional[List[str]] = None,
+    out_dim: int = 1,
+) -> TabularTransformerFLANN:
+    """Factory for external FLANN-style control model."""
+    return TabularTransformerFLANN(
+        n_features=n_features,
+        D=D,
+        depth=depth,
+        num_heads=num_heads,
+        ffn_multiplier=ffn_multiplier,
+        dropout=dropout,
+        flann_dropout=flann_dropout,
+        placement="external",
+        basis=basis,
+        out_dim=out_dim,
+    )
+
+
+def flann_control_internal(
+    n_features: int,
+    D: int = 32,
+    depth: int = 2,
+    num_heads: int = 4,
+    ffn_multiplier: int = 2,
+    dropout: float = 0.1,
+    flann_dropout: float = 0.1,
+    basis: Optional[List[str]] = None,
+    out_dim: int = 1,
+) -> TabularTransformerFLANN:
+    """Factory for internal FLANN-style control model."""
+    return TabularTransformerFLANN(
+        n_features=n_features,
+        D=D,
+        depth=depth,
+        num_heads=num_heads,
+        ffn_multiplier=ffn_multiplier,
+        dropout=dropout,
+        flann_dropout=flann_dropout,
+        placement="internal",
+        basis=basis,
+        out_dim=out_dim,
+    )

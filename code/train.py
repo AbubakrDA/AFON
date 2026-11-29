@@ -36,6 +36,7 @@ from code.data import load_tabular_dataset, TabularDataPreprocessor, get_dataloa
 from code.baselines import (
     TabularTransformer,
     TabularTransformerAFON,
+    TabularTransformerFLANN,
     ParameterMatchedResidualMLP,
     GradientBoostedTrees,
 )
@@ -118,6 +119,30 @@ def build_model(
             dropout=mlp_dropout,
             out_dim=1,
         )
+    elif model_name in ("flann_control_external", "flann_control_internal"):
+        flann_cfg = models_cfg.get("flann_control", {})
+        flann_dropout = flann_cfg.get("dropout", 0.1)
+        flann_basis = flann_cfg.get("basis", None)
+        placement = "external" if "external" in model_name else "internal"
+        model = TabularTransformerFLANN(
+            n_features=n_features,
+            D=D,
+            depth=depth,
+            num_heads=num_heads,
+            ffn_multiplier=ffn_multiplier,
+            dropout=tf_dropout,
+            flann_dropout=flann_dropout,
+            placement=placement,
+            basis=flann_basis,
+            out_dim=1,
+        )
+        mod = model.external_flann if placement == "external" else model.blocks[0].flann
+        print(
+            f"[FLANNControl] Embedding D={D} | Basis Size={mod.basis_size} | "
+            f"Expanded Width={mod.expanded_width} | Module Params={mod.n_params()} | "
+            f"Total Model Params={sum(p.numel() for p in model.parameters() if p.requires_grad)}"
+        )
+        return model
     else:
         raise ValueError(f"Unknown neural model name: {model_name}")
 
@@ -269,7 +294,7 @@ def run_experiment(
     if "gbdt" in models_cfg:
         all_model_names.append("gbdt")
     if selected_models:
-        all_model_names = [m for m in all_model_names if m in selected_models]
+        all_model_names = [m for m in selected_models]
 
     try:
         import subprocess
@@ -451,6 +476,9 @@ def run_experiment(
 
                     if "afon" in model_name:
                         model_type = "transformer_afon"
+                        placement = "external" if "external" in model_name else "internal"
+                    elif "flann_control" in model_name:
+                        model_type = "flann_control"
                         placement = "external" if "external" in model_name else "internal"
                     elif "baseline" in model_name:
                         model_type = "transformer_baseline"
